@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Snack order</title>
+<style>
+  :root { color-scheme: light; --bg:#eef4f1; --card:#fff; --ink:#17302a; --muted:#566b65; --line:#cbdad4; --accent:#0f6b55; --on:#fff; }
+  @media (prefers-color-scheme: dark) {
+    :root { color-scheme: dark; --bg:#10201c; --card:#182d28; --ink:#e7f1ed; --muted:#a4bbb3; --line:#335048; --accent:#6fd0b0; --on:#0c211b; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui, sans-serif; }
+  main { max-width:560px; margin:auto; padding:20px 14px 48px; }
+  h1 { margin:0; font-size:1.8rem; } h2 { font-size:1.15rem; margin:0 0 10px; }
+  p { color:var(--muted); margin:4px 0 16px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:14px; }
+  input, button { font:inherit; border-radius:8px; border:1px solid var(--line); padding:8px 10px; background:var(--card); color:var(--ink); }
+  button { cursor:pointer; }
+  button.main { background:var(--accent); color:var(--on); border-color:var(--accent); font-weight:600; width:100%; margin-top:12px; }
+  .row { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
+  .row .grow { flex:1; min-width:0; }
+  .qty { width:72px; text-align:center; }
+  #person { width:100%; margin-bottom:12px; }
+  table { width:100%; border-collapse:collapse; }
+  td { border-bottom:1px solid var(--line); padding:6px 0; }
+  td + td { text-align:right; font-weight:600; }
+  #status { min-height:1.5em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Snack order</h1>
+  <p id="day"></p>
+  <p id="status" role="status">Loading…</p>
+
+  <section>
+    <h2>Your order</h2>
+    <input id="person" placeholder="Your name" maxlength="60">
+    <div id="order"></div>
+    <button class="main" id="save">Save my order</button>
+  </section>
+
+  <section>
+    <h2>What to buy</h2>
+    <button class="main" id="total">Show total</button>
+    <div id="result"></div>
+  </section>
+
+  <section>
+    <h2>Admin</h2>
+    <div class="row">
+      <input class="grow" id="pin" type="password" placeholder="Admin PIN">
+      <button id="login">Unlock menu</button>
+    </div>
+  </section>
+
+  <section id="admin" hidden>
+    <h2>Menu for the shop</h2>
+    <p>Change a name and tap outside the box to save it.</p>
+    <div id="menu"></div>
+    <div class="row">
+      <input class="grow" id="newItem" placeholder="New snack name" maxlength="60">
+      <button id="add">Add item</button>
+    </div>
+  </section>
+</main>
+<script>
+// Paste your Apps Script web app URL (ends in /exec) between the quotes.
+const API_URL = 'PASTE_WEB_APP_URL_HERE';
+let pin = '';
+const $ = id => document.getElementById(id);
+let data = { items: [], orders: [] };
+let counts = {};
+
+function el(tag, props) { return Object.assign(document.createElement(tag), props); }
+
+async function call(action, args, done, message) {
+  $('status').textContent = 'Working…';
+  try {
+    const res = await fetch(API_URL, { method: 'POST',
+      body: JSON.stringify({ action, args, pin }) });
+    const out = await res.json();
+    if (out.error) throw new Error(out.error);
+    data = out.data;
+    $('status').textContent = message || '';
+    $('day').textContent = 'Orders for ' + data.date;
+    render();
+    if (done) done();
+  } catch (e) {
+    $('status').textContent = 'Something went wrong: ' + e.message;
+  }
+}
+
+function fillMine() {
+  const who = $('person').value.trim().toLowerCase();
+  counts = {};
+  data.orders.filter(o => o.person.toLowerCase() === who)
+    .forEach(o => counts[o.itemId] = o.qty);
+  renderOrder();
+}
+
+function renderOrder() {
+  $('order').replaceChildren(...data.items.map(item => {
+    const row = el('label', { className: 'row' });
+    const qty = el('input', { className: 'qty', type: 'number', min: 0, max: 99,
+      inputMode: 'numeric', value: counts[item.id] || '', placeholder: '0' });
+    qty.oninput = () => counts[item.id] = qty.value;
+    row.append(el('span', { className: 'grow', textContent: item.name }), qty);
+    return row;
+  }));
+}
+
+function render() {
+  renderOrder();
+  $('menu').replaceChildren(...data.items.map(item => {
+    const row = el('div', { className: 'row' });
+    const name = el('input', { className: 'grow', value: item.name, maxLength: 60 });
+    name.setAttribute('aria-label', 'Item name');
+    name.onchange = () => call('renameItem', [item.id, name.value], null, 'Name updated.');
+    const remove = el('button', { textContent: 'Remove' });
+    remove.onclick = () => {
+      if (remove.textContent === 'Remove') { remove.textContent = 'Tap to confirm'; return; }
+      call('removeItem', [item.id], null, 'Item removed.');
+    };
+    row.append(name, remove);
+    return row;
+  }));
+  $('result').replaceChildren();
+}
+
+function showTotal() {
+  const table = el('table');
+  data.items.forEach(item => {
+    const sum = data.orders.filter(o => o.itemId === item.id)
+      .reduce((a, o) => a + o.qty, 0);
+    if (!sum) return;
+    const tr = table.insertRow();
+    tr.insertCell().textContent = item.name;
+    tr.insertCell().textContent = sum;
+  });
+  const people = [...new Set(data.orders.map(o => o.person))];
+  const note = el('p', { textContent: people.length
+    ? 'Ordered by: ' + people.join(', ')
+    : 'No orders yet today.' });
+  $('result').replaceChildren(table, note);
+}
+
+$('person').onchange = fillMine;
+$('login').onclick = () => {
+  pin = $('pin').value;
+  call('checkAdmin', [], () => { $('admin').hidden = false; $('pin').value = ''; }, 'Menu unlocked.');
+};
+$('total').onclick = () => call('getData', [], showTotal);
+$('save').onclick = () => {
+  const who = $('person').value.trim();
+  if (!who) { $('status').textContent = 'Enter your name first.'; $('person').focus(); return; }
+  call('saveOrder', [who, counts], () => window.scrollTo(0, 0), 'Order saved for ' + who + '.');
+};
+$('add').onclick = () => {
+  const name = $('newItem').value.trim();
+  if (name) call('addItem', [name], () => $('newItem').value = '', 'Item added.');
+};
+call('getData', []);
+</script>
+</body>
+</html>
