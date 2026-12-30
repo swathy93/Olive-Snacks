@@ -25,14 +25,15 @@
   table { width:100%; border-collapse:collapse; }
   td { border-bottom:1px solid var(--line); padding:6px 0; }
   td + td { text-align:right; font-weight:600; }
-  #status { min-height:1.5em; }
+  #layer { position:fixed; inset:0; z-index:10; display:flex; align-items:center; justify-content:center; padding:20px; background:rgba(0,0,0,.6); }
+  #layer[hidden], #ok[hidden] { display:none; }
+  #box { background:var(--card); border-radius:12px; padding:20px; width:100%; max-width:320px; text-align:center; }
 </style>
 </head>
 <body>
 <main>
   <h1>Snack order</h1>
   <p id="day"></p>
-  <p id="status" role="status">Loading…</p>
 
   <section>
     <h2>Your order</h2>
@@ -65,30 +66,45 @@
     </div>
   </section>
 </main>
+<div id="layer">
+  <div id="box">
+    <div id="status" role="status">Loading…</div>
+    <button class="main" id="ok" hidden>OK</button>
+  </div>
+</div>
 <script>
 // Paste your Apps Script web app URL (ends in /exec) between the quotes.
-const API_URL = 'https://script.google.com/macros/s/AKfycbx7qM16lifsGLGZN0z661Q2LxfJpPoLDvTT6ByEp7-hYFycfTxHGl69RnJO2EZL7rpaLQ/exec';
+const API_URL = 'PASTE_WEB_APP_URL_HERE';
 let pin = '';
 const $ = id => document.getElementById(id);
 let data = { items: [], orders: [] };
 let counts = {};
 
+// Shows a layer that blocks the page. An empty message removes it.
+function show(message, busy) {
+  $('status').textContent = message;
+  $('layer').hidden = !message;
+  $('ok').hidden = busy;
+  document.querySelector('main').inert = !!message;
+  if (message && !busy) $('ok').focus();
+}
+
 function el(tag, props) { return Object.assign(document.createElement(tag), props); }
 
 async function call(action, args, done, message) {
-  $('status').textContent = 'Working…';
+  show('Please wait…', true);
   try {
     const res = await fetch(API_URL, { method: 'POST',
       body: JSON.stringify({ action, args, pin }) });
     const out = await res.json();
     if (out.error) throw new Error(out.error);
     data = out.data;
-    $('status').textContent = message || '';
     $('day').textContent = 'Orders for ' + data.date;
     render();
     if (done) done();
+    show(message || '');
   } catch (e) {
-    $('status').textContent = 'Something went wrong: ' + e.message;
+    show('Something went wrong: ' + e.message);
   }
 }
 
@@ -146,6 +162,7 @@ function showTotal() {
   $('result').replaceChildren(table, note);
 }
 
+$('ok').onclick = () => show('');
 $('person').onchange = fillMine;
 $('login').onclick = () => {
   pin = $('pin').value;
@@ -154,7 +171,7 @@ $('login').onclick = () => {
 $('total').onclick = () => call('getData', [], showTotal);
 $('save').onclick = () => {
   const who = $('person').value.trim();
-  if (!who) { $('status').textContent = 'Enter your name first.'; $('person').focus(); return; }
+  if (!who) { show('Enter your name first.'); return; }
   call('saveOrder', [who, counts], () => window.scrollTo(0, 0), 'Order saved for ' + who + '.');
 };
 $('add').onclick = () => {
